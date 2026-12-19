@@ -72,3 +72,7 @@ Endpoints: `POST /webhooks/lidmo`, `POST /webhooks/chatwoot`, `GET /healthz`.
 - The Chatwoot account webhook delivers events for all inboxes; the connector processes only the one in `CHATWOOT_INBOX_ID`.
 - One attachment per message.
 - Audio captions are dropped.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Lídmo.
