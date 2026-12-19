@@ -202,28 +202,37 @@ func (c *Client) CreateSystemNote(ctx context.Context, conversationID int, conte
 }
 
 // CreateApiInbox creates an API-channel inbox via the Application API and
-// returns its public inbox_identifier and the secret Chatwoot signs the
-// inbox's webhook deliveries with.
-func (c *Client) CreateApiInbox(ctx context.Context, name, webhookURL string) (inboxIdentifier, webhookSecret string, err error) {
-	body := map[string]any{"name": name, "channel": map[string]any{"type": "api", "webhook_url": webhookURL}}
+// returns its public inbox_identifier. No webhook_url is set on the inbox: the
+// single signed delivery stream is the account webhook (see CreateWebhook).
+func (c *Client) CreateApiInbox(ctx context.Context, name string) (inboxIdentifier string, err error) {
+	body := map[string]any{"name": name, "channel": map[string]any{"type": "api"}}
 	var out struct {
 		InboxIdentifier string `json:"inbox_identifier"`
-		Secret          string `json:"secret"`
 	}
 	if err := c.doJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/inboxes", c.accountID), true, body, &out); err != nil {
-		return "", "", err
+		return "", err
 	}
 	if out.InboxIdentifier == "" {
-		return "", "", errors.New("chatwoot: inbox response without inbox_identifier")
+		return "", errors.New("chatwoot: inbox response without inbox_identifier")
 	}
-	return out.InboxIdentifier, out.Secret, nil
+	return out.InboxIdentifier, nil
 }
 
 // CreateWebhook registers a message_created account webhook via the
-// Application API.
-func (c *Client) CreateWebhook(ctx context.Context, webhookURL string) error {
-	body := map[string]any{"url": webhookURL, "subscriptions": []string{"message_created"}}
-	return c.doJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/webhooks", c.accountID), true, body, nil)
+// Application API and returns the secret Chatwoot signs its deliveries with
+// (X-Chatwoot-Timestamp + X-Chatwoot-Signature = sha256 HMAC of "ts.body").
+func (c *Client) CreateWebhook(ctx context.Context, webhookURL string) (secret string, err error) {
+	body := map[string]any{"url": webhookURL, "name": "lidmo-chatwoot", "subscriptions": []string{"message_created"}}
+	var out struct {
+		Secret string `json:"secret"`
+	}
+	if err := c.doJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/webhooks", c.accountID), true, body, &out); err != nil {
+		return "", err
+	}
+	if out.Secret == "" {
+		return "", errors.New("chatwoot: webhook response without secret")
+	}
+	return out.Secret, nil
 }
 
 // VerifyWebhookSignature checks sig ("sha256=<hex>") against HMAC-SHA256 of the

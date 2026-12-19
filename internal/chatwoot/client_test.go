@@ -293,35 +293,42 @@ func TestIsClientError_400True_429False_500False(t *testing.T) {
 }
 
 func TestCreateApiInbox(t *testing.T) {
-	srv, c := stub(t, 200, `{"id":9,"name":"Lidmo","inbox_identifier":"abc123","secret":"whsec"}`)
-	id, secret, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "Lidmo WhatsApp", "https://x/webhooks/chatwoot")
+	srv, c := stub(t, 200, `{"id":9,"name":"Lidmo","inbox_identifier":"abc123"}`)
+	id, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "Lidmo WhatsApp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "abc123" || secret != "whsec" {
-		t.Errorf("got (%q, %q)", id, secret)
+	if id != "abc123" {
+		t.Errorf("got %q", id)
 	}
 	assertCommon(t, c, http.MethodPost, "/api/v1/accounts/3/inboxes")
 	if c.token != "tok-secret" {
 		t.Errorf("api_access_token = %q", c.token)
 	}
 	ch, _ := c.body["channel"].(map[string]any)
-	if c.body["name"] != "Lidmo WhatsApp" || ch["type"] != "api" || ch["webhook_url"] != "https://x/webhooks/chatwoot" {
+	if c.body["name"] != "Lidmo WhatsApp" || ch["type"] != "api" {
 		t.Errorf("body = %v", c.body)
+	}
+	if _, has := ch["webhook_url"]; has {
+		t.Errorf("inbox must not register its own webhook_url: %v", ch)
 	}
 }
 
 func TestCreateApiInbox_MissingIdentifier(t *testing.T) {
 	srv, _ := stub(t, 200, `{"id":9}`)
-	if _, _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n", "u"); err == nil {
+	if _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n"); err == nil {
 		t.Fatal("want error when inbox_identifier is absent")
 	}
 }
 
 func TestCreateWebhook(t *testing.T) {
 	srv, c := stub(t, 200, `{"id":4,"secret":"whsec"}`)
-	if err := newTestClient(srv.URL).CreateWebhook(context.Background(), "https://x/webhooks/chatwoot"); err != nil {
+	secret, err := newTestClient(srv.URL).CreateWebhook(context.Background(), "https://x/webhooks/chatwoot")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if secret != "whsec" {
+		t.Errorf("secret = %q", secret)
 	}
 	assertCommon(t, c, http.MethodPost, "/api/v1/accounts/3/webhooks")
 	if c.token != "tok-secret" || c.body["url"] != "https://x/webhooks/chatwoot" {
@@ -333,14 +340,21 @@ func TestCreateWebhook(t *testing.T) {
 	}
 }
 
+func TestCreateWebhook_MissingSecret(t *testing.T) {
+	srv, _ := stub(t, 200, `{"id":4}`)
+	if _, err := newTestClient(srv.URL).CreateWebhook(context.Background(), "u"); err == nil {
+		t.Fatal("want error when secret is absent")
+	}
+}
+
 func TestApplicationAPICreate_Non2xx(t *testing.T) {
 	srv, _ := stub(t, 401, `{"error":"x"}`)
 	var he *HTTPError
-	_, _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n", "u")
+	_, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n")
 	if !errors.As(err, &he) || he.Status != 401 {
 		t.Fatalf("err = %v", err)
 	}
-	err = newTestClient(srv.URL).CreateWebhook(context.Background(), "u")
+	_, err = newTestClient(srv.URL).CreateWebhook(context.Background(), "u")
 	if !errors.As(err, &he) || he.Status != 401 {
 		t.Fatalf("err = %v", err)
 	}

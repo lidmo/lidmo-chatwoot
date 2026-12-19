@@ -1,11 +1,20 @@
 // Command provision is the one-shot operator onboarding for lidmo-chatwoot:
 // it creates the Chatwoot API inbox + webhook and registers the lidmo-bsp
 // relay WebhookEndpoint. Secrets are written to a 0600 file, never printed.
+//
+// Webhook choice: only the Chatwoot ACCOUNT webhook is registered (documented
+// to return a secret and sign deliveries with X-Chatwoot-Timestamp and
+// HMAC-SHA256 of "timestamp.body"). The API inbox is created without webhook_url
+// so there is one delivery stream and one secret (CHATWOOT_WEBHOOK_SECRET).
+// The account webhook covers every inbox in the account; the bridge must ignore
+// other inboxes.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"time"
@@ -36,12 +45,30 @@ func run() error {
 	chatwootURL := in.PublicBaseURL + "/webhooks/chatwoot"
 	lidmoURL := in.PublicBaseURL + "/webhooks/lidmo"
 
+	// Open the secrets file BEFORE any remote call: the relay returns its
+	// signing secret only once, so a pre-existing file must fail fast.
+	sf, err := openSecretFile(in.EnvOut)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			sf.Close()
+			os.Remove(in.EnvOut)
+		}
+	}()
+
+	// Exactly one Chatwoot delivery stream: the account webhook (message_created),
+	// whose secret signs with X-Chatwoot-Timestamp + HMAC("ts.body"). The inbox
+	// is created without its own webhook_url.
 	cw := chatwoot.NewClient(in.ChatwootBaseURL, in.AccountID, "", in.AdminToken, hc)
-	inboxID, cwSecret, err := cw.CreateApiInbox(ctx, in.InboxName, chatwootURL)
+	inboxID, err := cw.CreateApiInbox(ctx, in.InboxName)
 	if err != nil {
 		return fmt.Errorf("create chatwoot inbox: %w", err)
 	}
-	if err := cw.CreateWebhook(ctx, chatwootURL); err != nil {
+	cwSecret, err := cw.CreateWebhook(ctx, chatwootURL)
+	if err != nil {
 		return fmt.Errorf("create chatwoot webhook (inbox %s already created): %w", inboxID, err)
 	}
 	ld := lidmo.NewClient(in.LidmoBaseURL, in.LidmoAPIKey, hc)
@@ -51,12 +78,16 @@ func run() error {
 	}
 
 	content := fmt.Sprintf("CHATWOOT_INBOX_IDENTIFIER=%s\nCHATWOOT_WEBHOOK_SECRET=%s\nLIDMO_WEBHOOK_SECRET=%s\n", inboxID, cwSecret, lidmoSecret)
-	if err := writeSecretFile(in.EnvOut, content); err != nil {
+	if _, err := sf.WriteString(content); err != nil {
 		return fmt.Errorf("write %s: %w", in.EnvOut, err)
 	}
+	if err := sf.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", in.EnvOut, err)
+	}
+	ok = true
 
 	fmt.Println("inbox_identifier:", inboxID)
-	fmt.Println("chatwoot webhook URL:", chatwootURL)
+	fmt.Println("chatwoot account webhook URL (message_created, the single signed stream):", chatwootURL)
 	fmt.Println("lidmo webhook URL:", lidmoURL)
 	fmt.Printf("secrets written (0600) to %s\n", in.EnvOut)
 	fmt.Println("Copy CHATWOOT_INBOX_IDENTIFIER, CHATWOOT_WEBHOOK_SECRET and LIDMO_WEBHOOK_SECRET from it into the service environment,")
@@ -64,15 +95,14 @@ func run() error {
 	return nil
 }
 
-// writeSecretFile creates path exclusively with mode 0600.
-func writeSecretFile(path, content string) error {
+// openSecretFile creates path exclusively with mode 0600.
+func openSecretFile(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		if errors.Is(err, fs.ErrExist) {
+			return nil, fmt.Errorf("secrets file %s already exists: move or remove it before retrying (nothing was provisioned)", path)
+		}
+		return nil, err
 	}
-	if _, err := f.WriteString(content); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return f, nil
 }
