@@ -56,10 +56,11 @@ type fakeOutStore struct {
 	last     time.Time
 	hasLast  bool
 	noted    map[string]bool
+	convRefs map[string]string
 }
 
 func newOutStore() *fakeOutStore {
-	return &fakeOutStore{claimed: map[string]bool{}, noted: map[string]bool{}}
+	return &fakeOutStore{claimed: map[string]bool{}, noted: map[string]bool{}, convRefs: map[string]string{}}
 }
 func (s *fakeOutStore) ClaimOutbound(id string) (bool, error) {
 	if s.claimed[id] {
@@ -80,6 +81,15 @@ func (s *fakeOutStore) MarkNotePosted(k string) (bool, error) {
 	}
 	s.noted[k] = true
 	return true, nil
+}
+
+func (s *fakeOutStore) SetOutboundConversation(ref, key string) error {
+	s.convRefs[ref] = key
+	return nil
+}
+func (s *fakeOutStore) OutboundConversation(ref string) (string, bool, error) {
+	k, ok := s.convRefs[ref]
+	return k, ok, nil
 }
 
 var t0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)

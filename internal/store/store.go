@@ -9,10 +9,11 @@ import (
 )
 
 var (
-	bucketInbound     = []byte("inbound")
-	bucketOutbound    = []byte("outbound")
-	bucketLastInbound = []byte("lastInbound")
-	bucketNotePosted  = []byte("notePosted")
+	bucketInbound      = []byte("inbound")
+	bucketOutbound     = []byte("outbound")
+	bucketLastInbound  = []byte("lastInbound")
+	bucketNotePosted   = []byte("notePosted")
+	bucketOutboundConv = []byte("outboundConv")
 )
 
 // Store wraps a bbolt database.
@@ -27,7 +28,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open bbolt: %w", err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketInbound, bucketOutbound, bucketLastInbound, bucketNotePosted} {
+		for _, b := range [][]byte{bucketInbound, bucketOutbound, bucketLastInbound, bucketNotePosted, bucketOutboundConv} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -130,4 +131,27 @@ func (s *Store) MarkNotePosted(conversationKey string) (bool, error) {
 // ResetNotePosted clears the note marker (on new inbound).
 func (s *Store) ResetNotePosted(conversationKey string) error {
 	return s.remove(bucketNotePosted, conversationKey)
+}
+
+// SetOutboundConversation maps a send's client_reference to its conversation key,
+// so a later message.status event can be resolved back to the conversation.
+func (s *Store) SetOutboundConversation(clientReference, conversationKey string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketOutboundConv).Put([]byte(clientReference), []byte(conversationKey))
+	})
+}
+
+// OutboundConversation returns the conversation key recorded for a client_reference.
+func (s *Store) OutboundConversation(clientReference string) (string, bool, error) {
+	var (
+		key   string
+		found bool
+	)
+	err := s.db.View(func(tx *bolt.Tx) error {
+		if v := tx.Bucket(bucketOutboundConv).Get([]byte(clientReference)); v != nil {
+			key, found = string(v), true
+		}
+		return nil
+	})
+	return key, found, err
 }

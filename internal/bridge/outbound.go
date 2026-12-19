@@ -35,6 +35,8 @@ type outboundStore interface {
 	ReleaseOutbound(chatwootMsgID string) error
 	LastInbound(conversationKey string) (time.Time, bool, error)
 	MarkNotePosted(conversationKey string) (bool, error)
+	SetOutboundConversation(clientReference, conversationKey string) error
+	OutboundConversation(clientReference string) (string, bool, error)
 }
 
 type outboundDeps struct {
@@ -130,6 +132,10 @@ func (b *Bridge) HandleChatwootEvent(ctx context.Context, w ChatwootWebhook) err
 			return nil
 		}
 		return b.release(w.MessageID, fmt.Errorf("send message: %w", err))
+	}
+	// Best effort: lets a later message.status event resolve its conversation.
+	if err := o.store.SetOutboundConversation(w.MessageID, strconv.Itoa(w.ConversationID)); err != nil {
+		log.Printf("outbound: record conversation for %s: %v", w.MessageID, err)
 	}
 	return nil
 }

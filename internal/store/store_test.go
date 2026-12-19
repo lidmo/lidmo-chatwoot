@@ -90,3 +90,17 @@ func TestMarkNotePosted_OnceThenReset(t *testing.T) {
 		t.Fatalf("after reset: %v %v", ok, err)
 	}
 }
+
+func TestOutboundConversation_RoundTrip(t *testing.T) {
+	s := openTemp(t)
+	if _, ok, err := s.OutboundConversation("m1"); err != nil || ok {
+		t.Fatalf("missing: ok=%v err=%v", ok, err)
+	}
+	if err := s.SetOutboundConversation("m1", "42"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.OutboundConversation("m1")
+	if err != nil || !ok || got != "42" {
+		t.Fatalf("got=%q ok=%v err=%v", got, ok, err)
+	}
+}
