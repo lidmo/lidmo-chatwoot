@@ -9,12 +9,15 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lidmo/lidmo-chatwoot/internal/chatwoot"
 	"github.com/lidmo/lidmo-chatwoot/internal/lidmo"
 )
 
 const (
 	windowDuration = 24 * time.Hour
 	windowNote     = "<fora da janela de 24h; só um template reabre a conversa>"
+	// whatsappTextLimit is WhatsApp's maximum text body length (runes).
+	whatsappTextLimit = 4096
 )
 
 type lidmoSender interface {
@@ -91,7 +94,7 @@ func mediaKind(fileType string) string {
 //
 // Dedup: ClaimOutbound gates the send. A transient failure releases the claim
 // and returns the error so Chatwoot's redelivery re-sends (client_reference
-// keeps lidmo idempotent). A suspended tenant is terminal: claim kept, nil.
+// keeps lidmo idempotent). A suspended tenant or a terminal 4xx (not 408/429) keeps the claim and returns nil.
 func (b *Bridge) HandleChatwootEvent(ctx context.Context, w ChatwootWebhook) error {
 	if w.MessageType != "outgoing" || w.Private {
 		return nil
@@ -99,7 +102,8 @@ func (b *Bridge) HandleChatwootEvent(ctx context.Context, w ChatwootWebhook) err
 	o := b.out
 	// Tenant isolation: the account webhook covers every inbox in the Chatwoot
 	// account; only this connector's inbox may reach its WhatsApp asset.
-	if w.InboxID != o.tenantInbox {
+	if o.tenantInbox <= 0 || w.InboxID != o.tenantInbox {
+		log.Printf("outbound: ignoring event for inbox %d (tenant %d)", w.InboxID, o.tenantInbox)
 		return nil
 	}
 	claimed, err := o.store.ClaimOutbound(w.MessageID)
@@ -122,23 +126,28 @@ func (b *Bridge) HandleChatwootEvent(ctx context.Context, w ChatwootWebhook) err
 			}
 			id, uerr := o.lidmo.UploadMedia(ctx, o.asset, name, ct, bytes.NewReader(data))
 			if uerr != nil {
-				if lidmo.IsSuspended(uerr) {
-					log.Printf("outbound: tenant suspended (upload), message %s dropped", w.MessageID)
+				if lidmo.IsSuspended(uerr) || lidmo.IsClientError(uerr) {
+					log.Printf("outbound: terminal upload error, message %s dropped: %v", w.MessageID, uerr)
 					return nil
 				}
 				return b.release(w.MessageID, fmt.Errorf("upload media: %w", uerr))
 			}
 			req.Type = kind
-			req.Media = &lidmo.MediaRef{Kind: kind, ID: id, Caption: w.Content, Filename: name}
+			caption := chatwoot.PrepareCaption(kind, w.Content, "conv="+strconv.Itoa(w.ConversationID))
+			req.Media = &lidmo.MediaRef{Kind: kind, ID: id, Caption: caption, Filename: name}
 		}
 	}
 	if req.Media == nil {
-		req.Type, req.Text = "text", w.Content
+		text := w.Content
+		if r := []rune(text); len(r) > whatsappTextLimit {
+			text = string(r[:whatsappTextLimit])
+		}
+		req.Type, req.Text = "text", text
 	}
 
 	if err := o.lidmo.SendMessage(ctx, req); err != nil {
-		if lidmo.IsSuspended(err) {
-			log.Printf("outbound: tenant suspended, message %s dropped", w.MessageID)
+		if lidmo.IsSuspended(err) || lidmo.IsClientError(err) {
+			log.Printf("outbound: terminal send error, message %s dropped: %v", w.MessageID, err)
 			return nil
 		}
 		return b.release(w.MessageID, fmt.Errorf("send message: %w", err))

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -244,4 +245,27 @@ func (zeroReader) Read(p []byte) (int, error) {
 		p[i] = 0
 	}
 	return len(p), nil
+}
+
+func TestIsClientError_Table(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{&HTTPError{Status: 400}, true},
+		{&HTTPError{Status: 404}, true},
+		{&HTTPError{Status: 422}, true},
+		{&HTTPError{Status: 402}, true},
+		{&HTTPError{Status: 408}, false},
+		{&HTTPError{Status: 429}, false},
+		{&HTTPError{Status: 500}, false},
+		{&HTTPError{Status: 503}, false},
+		{errors.New("transport"), false},
+		{nil, false},
+	}
+	for _, tc := range cases {
+		if got := IsClientError(tc.err); got != tc.want {
+			t.Errorf("IsClientError(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
 }

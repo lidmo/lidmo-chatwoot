@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,5 +263,106 @@ func TestHandleChatwootEvent_TransientSendError_ReleasesClaimReturnsError(t *tes
 	}
 	if len(st.released) != 1 || st.released[0] != "m1" {
 		t.Fatalf("released %v", st.released)
+	}
+}
+
+func TestHandleChatwootEvent_AudioAttachment_DropsCaption(t *testing.T) {
+	snd := &fakeSender{}
+	b, _, att := newOut(snd, newOutStore())
+	att.data, att.name, att.ct = []byte("A"), "a.ogg", "audio/ogg"
+	w := outWebhook()
+	w.Attachment = &Attachment{URL: "http://cw/a.ogg", FileType: "audio"}
+	if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	if len(snd.sent) != 1 || snd.sent[0].Media == nil || snd.sent[0].Media.Caption != "" {
+		t.Fatalf("audio caption must be empty: %+v", snd.sent)
+	}
+}
+
+func TestHandleChatwootEvent_LongImageCaption_Truncated(t *testing.T) {
+	snd := &fakeSender{}
+	b, _, att := newOut(snd, newOutStore())
+	att.data, att.name, att.ct = []byte("I"), "a.png", "image/png"
+	w := outWebhook()
+	w.Content = strings.Repeat("é", 2000)
+	w.Attachment = &Attachment{URL: "http://cw/a.png", FileType: "image"}
+	if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	if got := len([]rune(snd.sent[0].Media.Caption)); got != 1024 {
+		t.Fatalf("caption runes = %d, want 1024", got)
+	}
+}
+
+func TestHandleChatwootEvent_Terminal4xxSend_KeepsClaimReturnsNil(t *testing.T) {
+	snd := &fakeSender{sendErr: &lidmo.HTTPError{Status: 422}}
+	st := newOutStore()
+	b, _, _ := newOut(snd, st)
+	if err := b.HandleChatwootEvent(context.Background(), outWebhook()); err != nil {
+		t.Fatalf("want nil, got %v", err)
+	}
+	if len(st.released) != 0 || !st.claimed["m1"] {
+		t.Fatal("claim must be kept")
+	}
+	_ = b.HandleChatwootEvent(context.Background(), outWebhook())
+	if len(snd.sent) != 1 {
+		t.Fatalf("re-sent on redelivery: %d", len(snd.sent))
+	}
+}
+
+func TestHandleChatwootEvent_Terminal4xxUpload_KeepsClaimReturnsNil(t *testing.T) {
+	snd := &fakeSender{uploadErr: &lidmo.HTTPError{Status: 400}}
+	st := newOutStore()
+	b, _, att := newOut(snd, st)
+	att.data, att.name, att.ct = []byte("I"), "a.png", "image/png"
+	w := outWebhook()
+	w.Attachment = &Attachment{URL: "http://cw/a.png", FileType: "image"}
+	if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+		t.Fatalf("want nil, got %v", err)
+	}
+	if len(st.released) != 0 || len(snd.sent) != 0 {
+		t.Fatal("terminal upload error must keep claim and not send")
+	}
+}
+
+func TestHandleChatwootEvent_5xxAnd429Send_ReleaseAndError(t *testing.T) {
+	for _, code := range []int{500, 429, 408} {
+		snd := &fakeSender{sendErr: &lidmo.HTTPError{Status: code}}
+		st := newOutStore()
+		b, _, _ := newOut(snd, st)
+		if err := b.HandleChatwootEvent(context.Background(), outWebhook()); err == nil {
+			t.Fatalf("%d: want error", code)
+		}
+		if len(st.released) != 1 {
+			t.Fatalf("%d: released %v", code, st.released)
+		}
+	}
+}
+
+func TestHandleChatwootEvent_LongText_TruncatedTo4096Runes(t *testing.T) {
+	snd := &fakeSender{}
+	b, _, _ := newOut(snd, newOutStore())
+	w := outWebhook()
+	w.Content = strings.Repeat("é", 5000)
+	if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	if got := len([]rune(snd.sent[0].Text)); got != 4096 {
+		t.Fatalf("text runes = %d, want 4096", got)
+	}
+}
+
+func TestHandleChatwootEvent_ZeroTenantInbox_IgnoresEverything(t *testing.T) {
+	snd := &fakeSender{}
+	st := newOutStore()
+	b := NewBridge(nil, nil, nil).WithOutbound(snd, &fakeNotifier{}, &fakeAtt{}, st, "asset-1", 0)
+	w := outWebhook()
+	w.InboxID = 0
+	if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	if len(snd.sent) != 0 || len(st.claimed) != 0 {
+		t.Fatal("tenantInbox=0 must ignore all events")
 	}
 }

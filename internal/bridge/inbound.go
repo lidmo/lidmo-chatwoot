@@ -77,7 +77,12 @@ func (b *Bridge) HandleReceived(ctx context.Context, d ReceivedData) error {
 	if d.MediaURL != "" {
 		err = b.forwardMedia(ctx, src, convID, d)
 	} else {
-		err = b.cw.CreateIncomingMessage(ctx, src, convID, d.Text, d.ProviderMessageID)
+		content := d.Text
+		if content == "" {
+			// Structured types (location, contacts, order, flow) carry no text.
+			content = "[mensagem do tipo " + d.Type + " não suportada neste canal]"
+		}
+		err = b.cw.CreateIncomingMessage(ctx, src, convID, content, d.ProviderMessageID)
 	}
 	if err != nil {
 		return fmt.Errorf("deliver to chatwoot: %w", err)

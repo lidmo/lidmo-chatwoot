@@ -147,3 +147,16 @@ func TestWebhook_Returns5xxWhenBridgeErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestLidmoWebhook_MessageReceived_EmptyProviderID_400(t *testing.T) {
+	for _, body := range []string{
+		`{"id":"e","type":"message.received","data":null}`,
+		`{"id":"e","type":"message.received","data":{"from":"5511"}}`,
+	} {
+		fb := &fakeBridge{}
+		rec := post(New(config.Config{}, fb, vers(true, true)), "/webhooks/lidmo", body)
+		if rec.Code != 400 || len(fb.received) != 0 {
+			t.Fatalf("code=%d calls=%d", rec.Code, len(fb.received))
+		}
+	}
+}

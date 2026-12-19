@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,5 +202,19 @@ func TestHandleReceived_SkipsReactionAndSystem(t *testing.T) {
 		if len(cw.msgs) != 0 || st.forwarded["m1"] {
 			t.Fatalf("%s not skipped", typ)
 		}
+	}
+}
+
+func TestHandleReceived_StructuredTypeWithoutText_PostsPlaceholder(t *testing.T) {
+	b, cw, _, st := setup()
+	d := ReceivedData{ProviderMessageID: "wamid.loc", From: "5511", Type: "location", ContactName: "Ana", Timestamp: ts}
+	if err := b.HandleReceived(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if len(cw.msgs) != 1 || cw.msgs[0] == "" || !strings.Contains(cw.msgs[0], "location") {
+		t.Fatalf("want descriptive placeholder, got %q", cw.msgs)
+	}
+	if !st.forwarded["wamid.loc"] {
+		t.Fatal("must be marked forwarded after chatwoot accepted")
 	}
 }

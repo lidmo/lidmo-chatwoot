@@ -101,6 +101,10 @@ func (s *server) lidmoWebhook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		if d.ProviderMessageID == "" {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
 		finish(w, "lidmo webhook", s.h.HandleReceived(r.Context(), d))
 	case "message.status":
 		var d bridge.StatusData

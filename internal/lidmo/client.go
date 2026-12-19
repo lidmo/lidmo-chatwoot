@@ -38,6 +38,18 @@ func IsSuspended(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusPaymentRequired
 }
 
+// IsClientError reports whether err is a terminal 4xx from lidmo (invalid
+// recipient, unsupported combination, ...). 408 and 429 are transient and
+// excluded: retrying them is correct.
+func IsClientError(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return false
+	}
+	return he.Status >= 400 && he.Status < 500 &&
+		he.Status != http.StatusRequestTimeout && he.Status != http.StatusTooManyRequests
+}
+
 // MediaRef describes outbound media (ID from UploadMedia).
 type MediaRef struct {
 	Kind     string `json:"kind"`
