@@ -27,6 +27,7 @@ import (
 
 const (
 	maxAttachmentBytes = 64 << 20
+	attachmentTimeout  = 120 * time.Second
 	webhookMaxSkew     = 5 * time.Minute
 	shutdownTimeout    = 10 * time.Second
 	defaultStorePath   = "lidmo-chatwoot.db"
@@ -72,7 +73,7 @@ func run(ctx context.Context, cfg config.Config, storePath string, ln net.Listen
 	ld := lidmo.NewClient(cfg.LidmoBaseURL, cfg.LidmoAPIKey, mediaClient)
 
 	br := bridge.NewBridge(cw, ld, st).
-		WithOutbound(ld, cw, &attachmentFetcher{client: mediaClient, token: cfg.ChatwootAPIToken}, st, cfg.LidmoAssetFrom)
+		WithOutbound(ld, cw, newAttachmentFetcher(mediaClient, cfg.ChatwootBaseURL, cfg.ChatwootAPIToken), st, cfg.LidmoAssetFrom)
 
 	handler := httpserver.New(cfg, br, httpserver.Verifiers{
 		Relay: func(sig string, body []byte) bool {
@@ -126,11 +127,25 @@ func timestampFresh(ts string, now time.Time) bool {
 	return d <= webhookMaxSkew
 }
 
-// attachmentFetcher downloads Chatwoot attachments, authenticating with the
-// admin token. Neither the URL nor the token is ever logged or put in errors.
+// attachmentFetcher downloads Chatwoot attachments. The admin token is sent
+// only to the Chatwoot host (same scheme and host as the configured base URL)
+// and is stripped on any redirect that changes scheme or host. Neither the URL
+// nor the token is ever logged or put in errors.
 type attachmentFetcher struct {
-	client *http.Client
-	token  string
+	client   *http.Client
+	baseURL  *url.URL
+	token    string
+	maxBytes int64
+	timeout  time.Duration
+}
+
+func newAttachmentFetcher(client *http.Client, chatwootBaseURL, token string) *attachmentFetcher {
+	b, _ := url.Parse(chatwootBaseURL)
+	return &attachmentFetcher{client: client, baseURL: b, token: token, maxBytes: maxAttachmentBytes, timeout: attachmentTimeout}
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return a != nil && b != nil && a.Scheme == b.Scheme && a.Host == b.Host
 }
 
 func (f *attachmentFetcher) DownloadAttachment(ctx context.Context, rawURL string) ([]byte, string, string, error) {
@@ -138,20 +153,22 @@ func (f *attachmentFetcher) DownloadAttachment(ctx context.Context, rawURL strin
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, "", "", errors.New("attachment: invalid url")
 	}
+	ctx, cancel := context.WithTimeout(ctx, f.timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", "", errors.New("attachment: build request failed")
 	}
-	req.Header.Set("api_access_token", f.token)
+	if sameOrigin(u, f.baseURL) {
+		req.Header.Set("api_access_token", f.token)
+	}
 
-	// Follow redirects, but never forward the admin token to another host
-	// (e.g. a pre-signed object-storage URL).
 	c := *f.client
 	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("attachment: too many redirects")
 		}
-		if r.URL.Host != via[0].URL.Host {
+		if !sameOrigin(r.URL, f.baseURL) {
 			r.Header.Del("api_access_token")
 		}
 		return nil
@@ -164,11 +181,11 @@ func (f *attachmentFetcher) DownloadAttachment(ctx context.Context, rawURL strin
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", "", fmt.Errorf("attachment: unexpected status %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
 	if err != nil {
 		return nil, "", "", errors.New("attachment: read failed")
 	}
-	if len(data) > maxAttachmentBytes {
+	if int64(len(data)) > f.maxBytes {
 		return nil, "", "", errors.New("attachment: too large")
 	}
 	name := path.Base(u.Path)

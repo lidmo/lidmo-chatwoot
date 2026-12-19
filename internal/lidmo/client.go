@@ -16,6 +16,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
@@ -97,7 +98,13 @@ func unwrapCtx(err error) error {
 	return err
 }
 
+// jsonTimeout is the flat bound for JSON API calls. Media streaming is bounded
+// only by the caller's context.
+var jsonTimeout = 10 * time.Second
+
 func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, jsonTimeout)
+	defer cancel()
 	b, err := json.Marshal(in)
 	if err != nil {
 		return err
