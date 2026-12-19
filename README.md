@@ -1,5 +1,7 @@
 # lidmo-chatwoot
 
+[![CI](https://github.com/lidmo/lidmo-chatwoot/actions/workflows/ci.yml/badge.svg)](https://github.com/lidmo/lidmo-chatwoot/actions/workflows/ci.yml)
+
 Single-tenant bridge between a Lidmo BSP WhatsApp asset and one Chatwoot API inbox.
 Inbound WhatsApp messages (Lidmo relay webhook) become Chatwoot messages; agent replies
 (Chatwoot account webhook) are sent through the Lidmo `/v1/messages` API; delivery
