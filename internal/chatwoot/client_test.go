@@ -106,18 +106,15 @@ func TestEnsureConversation(t *testing.T) {
 
 func TestCreateIncomingMessage_PostsContent(t *testing.T) {
 	srv, c := stub(t, 200, `{"id":99,"content":"oi"}`)
-	if err := newTestClient(srv.URL).CreateIncomingMessage(context.Background(), 42, "oi"); err != nil {
+	if err := newTestClient(srv.URL).CreateIncomingMessage(context.Background(), "src-abc", 42, "oi", "wamid.1"); err != nil {
 		t.Fatal(err)
 	}
-	assertCommon(t, c, http.MethodPost, "/api/v1/accounts/3/conversations/42/messages")
-	if c.token != "tok-secret" {
-		t.Errorf("api_access_token = %q", c.token)
+	assertCommon(t, c, http.MethodPost, "/public/api/v1/inboxes/inbox1/contacts/src-abc/conversations/42/messages")
+	if c.token != "" {
+		t.Errorf("public API must not carry the admin token: %q", c.token)
 	}
-	if c.body["content"] != "oi" || c.body["message_type"] != "incoming" {
+	if c.body["content"] != "oi" || c.body["echo_id"] != "wamid.1" {
 		t.Errorf("body = %v", c.body)
-	}
-	if _, ok := c.body["private"]; ok && c.body["private"] != false {
-		t.Errorf("incoming message must not be private: %v", c.body)
 	}
 }
 
@@ -217,7 +214,7 @@ func TestContextErrorsAreMatchable(t *testing.T) {
 }
 
 func TestCreateIncomingMessageWithAttachment_SendsMultipart(t *testing.T) {
-	var gotCT, gotUA, gotPath, gotToken, gotContent, gotMsgType, gotFilename, gotFilePartCT string
+	var gotCT, gotUA, gotPath, gotToken, gotContent, gotEcho, gotFilename, gotFilePartCT string
 	var gotBytes []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCT, gotUA, gotPath, gotToken = r.Header.Get("Content-Type"), r.Header.Get("User-Agent"), r.URL.EscapedPath(), r.Header.Get("api_access_token")
@@ -225,7 +222,7 @@ func TestCreateIncomingMessageWithAttachment_SendsMultipart(t *testing.T) {
 			t.Errorf("not multipart: %v", err)
 			return
 		}
-		gotContent, gotMsgType = r.FormValue("content"), r.FormValue("message_type")
+		gotContent, gotEcho = r.FormValue("content"), r.FormValue("echo_id")
 		fhs := r.MultipartForm.File["attachments[]"]
 		if len(fhs) != 1 {
 			t.Errorf("attachments[] parts = %d", len(fhs))
@@ -240,28 +237,28 @@ func TestCreateIncomingMessageWithAttachment_SendsMultipart(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	data := []byte{0x89, 'P', 'N', 'G', 0, 1, 2, 3}
-	err := newTestClient(srv.URL).CreateIncomingMessageWithAttachment(context.Background(), 42,
-		"legenda", "foto.png", bytes.NewReader(data), "image/png")
+	err := newTestClient(srv.URL).CreateIncomingMessageWithAttachment(context.Background(), "src-abc", 42,
+		"legenda", "foto.png", bytes.NewReader(data), "image/png", "wamid.2")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(gotCT, "multipart/form-data") {
 		t.Errorf("content-type = %q", gotCT)
 	}
-	if gotPath != "/api/v1/accounts/3/conversations/42/messages" || gotToken != "tok-secret" {
+	if gotPath != "/public/api/v1/inboxes/inbox1/contacts/src-abc/conversations/42/messages" || gotToken != "" {
 		t.Errorf("path = %q token = %q", gotPath, gotToken)
 	}
 	if gotUA != "Lidmo-Chatwoot" {
 		t.Errorf("ua = %q", gotUA)
 	}
-	if gotContent != "legenda" || gotMsgType != "incoming" || gotFilename != "foto.png" || gotFilePartCT != "image/png" || !bytes.Equal(gotBytes, data) {
-		t.Errorf("content=%q type=%q filename=%q partCT=%q bytes=%v", gotContent, gotMsgType, gotFilename, gotFilePartCT, gotBytes)
+	if gotContent != "legenda" || gotEcho != "wamid.2" || gotFilename != "foto.png" || gotFilePartCT != "image/png" || !bytes.Equal(gotBytes, data) {
+		t.Errorf("content=%q echo=%q filename=%q partCT=%q bytes=%v", gotContent, gotEcho, gotFilename, gotFilePartCT, gotBytes)
 	}
 }
 
 func TestCreateIncomingMessageWithAttachment_Non2xx(t *testing.T) {
 	srv, _ := stub(t, 500, "secret")
-	err := newTestClient(srv.URL).CreateIncomingMessageWithAttachment(context.Background(), 1, "", "a.bin", strings.NewReader("x"), "")
+	err := newTestClient(srv.URL).CreateIncomingMessageWithAttachment(context.Background(), "s", 1, "", "a.bin", strings.NewReader("x"), "", "e")
 	var he *HTTPError
 	if !errors.As(err, &he) || he.Status != 500 {
 		t.Fatalf("err = %v", err)
@@ -276,10 +273,10 @@ func TestAttachmentUploadNotBoundByFlatClientTimeout(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c := NewClient(srv.URL, 3, "i", "t", &http.Client{Timeout: 100 * time.Millisecond})
-	if err := c.CreateIncomingMessageWithAttachment(context.Background(), 1, "", "a.png", strings.NewReader("x"), "image/png"); err != nil {
+	if err := c.CreateIncomingMessageWithAttachment(context.Background(), "s", 1, "", "a.png", strings.NewReader("x"), "image/png", "e"); err != nil {
 		t.Fatalf("upload must not hit the flat client timeout: %v", err)
 	}
-	if err := c.CreateIncomingMessage(context.Background(), 1, "x"); err == nil {
+	if err := c.CreateIncomingMessage(context.Background(), "s", 1, "x", "e"); err == nil {
 		t.Fatal("JSON path must still honor the client timeout")
 	}
 }

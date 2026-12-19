@@ -145,18 +145,23 @@ func (c *Client) messagesPath(conversationID int) string {
 	return fmt.Sprintf("/api/v1/accounts/%d/conversations/%d/messages", c.accountID, conversationID)
 }
 
+func (c *Client) publicMessagesPath(sourceID string, conversationID int) string {
+	return fmt.Sprintf("/public/api/v1/inboxes/%s/contacts/%s/conversations/%d/messages", seg(c.inboxID), seg(sourceID), conversationID)
+}
+
 // CreateIncomingMessage posts a message as the contact into the conversation
-// (Application API, message_type "incoming").
-func (c *Client) CreateIncomingMessage(ctx context.Context, conversationID int, content string) error {
-	body := map[string]any{"content": content, "message_type": "incoming"}
-	return c.doJSON(ctx, c.messagesPath(conversationID), true, body, nil)
+// via the Public API (no admin token; the message is incoming by definition).
+// echoID (e.g. the provider message id) lets Chatwoot prevent duplicates.
+func (c *Client) CreateIncomingMessage(ctx context.Context, sourceID string, conversationID int, content, echoID string) error {
+	body := map[string]any{"content": content, "echo_id": echoID}
+	return c.doJSON(ctx, c.publicMessagesPath(sourceID, conversationID), false, body, nil)
 }
 
 // CreateIncomingMessageWithAttachment posts an incoming message carrying one
-// file. Chatwoot takes files as multipart/form-data parts named
+// file via the Public API (no admin token). Chatwoot takes files as multipart/form-data parts named
 // "attachments[]" next to the "content" field. caption may be empty. The bytes
 // are never logged.
-func (c *Client) CreateIncomingMessageWithAttachment(ctx context.Context, conversationID int, caption, filename string, data io.Reader, contentType string) error {
+func (c *Client) CreateIncomingMessageWithAttachment(ctx context.Context, sourceID string, conversationID int, caption, filename string, data io.Reader, contentType, echoID string) error {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	if caption != "" {
@@ -164,8 +169,10 @@ func (c *Client) CreateIncomingMessageWithAttachment(ctx context.Context, conver
 			return fmt.Errorf("chatwoot: encode request: %w", err)
 		}
 	}
-	if err := mw.WriteField("message_type", "incoming"); err != nil {
-		return fmt.Errorf("chatwoot: encode request: %w", err)
+	if echoID != "" {
+		if err := mw.WriteField("echo_id", echoID); err != nil {
+			return fmt.Errorf("chatwoot: encode request: %w", err)
+		}
 	}
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -183,7 +190,7 @@ func (c *Client) CreateIncomingMessageWithAttachment(ctx context.Context, conver
 	if err := mw.Close(); err != nil {
 		return fmt.Errorf("chatwoot: encode request: %w", err)
 	}
-	return c.post(ctx, c.uploadClient, c.messagesPath(conversationID), true, mw.FormDataContentType(), &buf, nil)
+	return c.post(ctx, c.uploadClient, c.publicMessagesPath(sourceID, conversationID), false, mw.FormDataContentType(), &buf, nil)
 }
 
 var quoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\r", "", "\n", "")
