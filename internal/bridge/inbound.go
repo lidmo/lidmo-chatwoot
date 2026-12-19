@@ -36,11 +36,14 @@ type Bridge struct {
 	cw    chatwootInbound
 	media mediaDownloader
 	store inboundStore
+
+	out outboundDeps
+	now func() time.Time
 }
 
 // NewBridge builds a Bridge from its collaborators.
 func NewBridge(cw chatwootInbound, media mediaDownloader, store inboundStore) *Bridge {
-	return &Bridge{cw: cw, media: media, store: store}
+	return &Bridge{cw: cw, media: media, store: store, now: time.Now}
 }
 
 const unsupportedMediaPrefix = "[mídia não suportada] "
