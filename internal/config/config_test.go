@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -158,5 +159,90 @@ func TestLoad_HappyPath(t *testing.T) {
 	}
 	if cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
+	}
+}
+
+func TestConfig_RedactsSecretsInFormatting(t *testing.T) {
+	// Arrange
+	setValidEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	secrets := []string{
+		cfg.LidmoAPIKey,
+		cfg.ChatwootAPIToken,
+		cfg.LidmoWebhookSecret,
+		cfg.ChatwootWebhookSecret,
+	}
+
+	// Act
+	formats := map[string]string{
+		"%+v": fmt.Sprintf("%+v", cfg),
+		"%#v": fmt.Sprintf("%#v", cfg),
+		"%v":  fmt.Sprintf("%v", cfg),
+	}
+
+	// Assert
+	for verb, out := range formats {
+		for _, secret := range secrets {
+			if strings.Contains(out, secret) {
+				t.Errorf("%s output leaks secret %q: %s", verb, secret, out)
+			}
+		}
+		if !strings.Contains(out, "[REDACTED]") {
+			t.Errorf("%s output should contain [REDACTED]: %s", verb, out)
+		}
+	}
+	if !strings.Contains(fmt.Sprintf("%+v", cfg), "https://bsp.lidmo.example") {
+		t.Error("non-secret fields should still be shown")
+	}
+}
+
+func TestLoad_RejectsHTTPSWithoutHost(t *testing.T) {
+	cases := []struct {
+		name  string
+		field string
+		value string
+	}{
+		{"lidmo empty host", "LIDMO_BASE_URL", "https://"},
+		{"lidmo port-only host", "LIDMO_BASE_URL", "https://:443"},
+		{"chatwoot empty host", "CHATWOOT_BASE_URL", "https://"},
+		{"public empty host", "PUBLIC_BASE_URL", "https://:443"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			setValidEnv(t)
+			t.Setenv(tc.field, tc.value)
+
+			// Act
+			_, err := Load()
+
+			// Assert
+			if err == nil {
+				t.Fatalf("expected error for %s=%q, got nil", tc.field, tc.value)
+			}
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("error should name %s, got: %v", tc.field, err)
+			}
+		})
+	}
+}
+
+func TestLoad_TrimsAllTrailingSlashes(t *testing.T) {
+	// Arrange
+	setValidEnv(t)
+	t.Setenv("PUBLIC_BASE_URL", "https://connector.example//")
+
+	// Act
+	cfg, err := Load()
+
+	// Assert
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.PublicBaseURL != "https://connector.example" {
+		t.Errorf("PublicBaseURL = %q, want all trailing slashes trimmed", cfg.PublicBaseURL)
 	}
 }

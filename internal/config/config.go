@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-const defaultPort = 8080
+const (
+	defaultPort = 8080
+	redacted    = "[REDACTED]"
+)
 
 // Config holds every setting the connector needs at runtime.
 type Config struct {
@@ -28,8 +31,23 @@ type Config struct {
 	Port                  int    // default 8080
 }
 
-// Load reads the configuration from the environment and returns the first
-// validation error encountered. Error messages name the offending variable.
+// String returns a human-readable representation with secrets redacted.
+func (c Config) String() string {
+	return fmt.Sprintf("{LidmoBaseURL:%s LidmoAPIKey:%s LidmoAssetFrom:%s LidmoWebhookSecret:%s ChatwootBaseURL:%s ChatwootAccountID:%d ChatwootInboxID:%s ChatwootAPIToken:%s ChatwootWebhookSecret:%s PublicBaseURL:%s Port:%d}",
+		c.LidmoBaseURL, redacted, c.LidmoAssetFrom, redacted, c.ChatwootBaseURL, c.ChatwootAccountID,
+		c.ChatwootInboxID, redacted, redacted, c.PublicBaseURL, c.Port)
+}
+
+// GoString returns the Go-syntax representation with secrets redacted.
+func (c Config) GoString() string {
+	return fmt.Sprintf("config.Config{LidmoBaseURL:%q, LidmoAPIKey:%q, LidmoAssetFrom:%q, LidmoWebhookSecret:%q, ChatwootBaseURL:%q, ChatwootAccountID:%d, ChatwootInboxID:%q, ChatwootAPIToken:%q, ChatwootWebhookSecret:%q, PublicBaseURL:%q, Port:%d}",
+		c.LidmoBaseURL, redacted, c.LidmoAssetFrom, redacted, c.ChatwootBaseURL, c.ChatwootAccountID,
+		c.ChatwootInboxID, redacted, redacted, c.PublicBaseURL, c.Port)
+}
+
+// Load reads the configuration from the environment and aggregates all
+// validation errors (via errors.Join) so every problem is reported at once.
+// Error messages name the offending variable.
 func Load() (Config, error) {
 	var cfg Config
 	var errs []error
@@ -68,10 +86,10 @@ func appendURL(errs []error, name string) (string, []error) {
 		return "", errs
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return "", append(errs, fmt.Errorf("config: %s must be an absolute https URL", name))
 	}
-	return strings.TrimSuffix(raw, "/"), errs
+	return strings.TrimRight(raw, "/"), errs
 }
 
 // appendPositiveInt reads an integer greater than zero.
