@@ -18,31 +18,32 @@ const (
 
 // Config holds every setting the connector needs at runtime.
 type Config struct {
-	LidmoBaseURL          string // absolute https
-	LidmoAPIKey           string
-	LidmoAssetFrom        string // phone_number_id used as `from` and asset filter
-	LidmoWebhookSecret    string // WebhookEndpoint signing secret (relay HMAC)
-	ChatwootBaseURL       string // absolute https
-	ChatwootAccountID     int    // > 0
-	ChatwootInboxID       string // inbox_identifier
-	ChatwootAPIToken      string // admin token (env only)
-	ChatwootWebhookSecret string
-	PublicBaseURL         string // absolute https, no trailing slash
-	Port                  int    // default 8080
+	LidmoBaseURL           string // absolute https
+	LidmoAPIKey            string
+	LidmoAssetFrom         string // phone_number_id used as `from` and asset filter
+	LidmoWebhookSecret     string // WebhookEndpoint signing secret (relay HMAC)
+	ChatwootBaseURL        string // absolute https
+	ChatwootAccountID      int    // > 0
+	ChatwootInboxID        string // inbox_identifier
+	ChatwootInboxNumericID int    // numeric inbox id; outbound filters message_created by it (> 0)
+	ChatwootAPIToken       string // admin token (env only)
+	ChatwootWebhookSecret  string
+	PublicBaseURL          string // absolute https, no trailing slash
+	Port                   int    // default 8080
 }
 
 // String returns a human-readable representation with secrets redacted.
 func (c Config) String() string {
-	return fmt.Sprintf("{LidmoBaseURL:%s LidmoAPIKey:%s LidmoAssetFrom:%s LidmoWebhookSecret:%s ChatwootBaseURL:%s ChatwootAccountID:%d ChatwootInboxID:%s ChatwootAPIToken:%s ChatwootWebhookSecret:%s PublicBaseURL:%s Port:%d}",
+	return fmt.Sprintf("{LidmoBaseURL:%s LidmoAPIKey:%s LidmoAssetFrom:%s LidmoWebhookSecret:%s ChatwootBaseURL:%s ChatwootAccountID:%d ChatwootInboxID:%s ChatwootInboxNumericID:%d ChatwootAPIToken:%s ChatwootWebhookSecret:%s PublicBaseURL:%s Port:%d}",
 		c.LidmoBaseURL, redacted, c.LidmoAssetFrom, redacted, c.ChatwootBaseURL, c.ChatwootAccountID,
-		c.ChatwootInboxID, redacted, redacted, c.PublicBaseURL, c.Port)
+		c.ChatwootInboxID, c.ChatwootInboxNumericID, redacted, redacted, c.PublicBaseURL, c.Port)
 }
 
 // GoString returns the Go-syntax representation with secrets redacted.
 func (c Config) GoString() string {
-	return fmt.Sprintf("config.Config{LidmoBaseURL:%q, LidmoAPIKey:%q, LidmoAssetFrom:%q, LidmoWebhookSecret:%q, ChatwootBaseURL:%q, ChatwootAccountID:%d, ChatwootInboxID:%q, ChatwootAPIToken:%q, ChatwootWebhookSecret:%q, PublicBaseURL:%q, Port:%d}",
+	return fmt.Sprintf("config.Config{LidmoBaseURL:%q, LidmoAPIKey:%q, LidmoAssetFrom:%q, LidmoWebhookSecret:%q, ChatwootBaseURL:%q, ChatwootAccountID:%d, ChatwootInboxID:%q, ChatwootInboxNumericID:%d, ChatwootAPIToken:%q, ChatwootWebhookSecret:%q, PublicBaseURL:%q, Port:%d}",
 		c.LidmoBaseURL, redacted, c.LidmoAssetFrom, redacted, c.ChatwootBaseURL, c.ChatwootAccountID,
-		c.ChatwootInboxID, redacted, redacted, c.PublicBaseURL, c.Port)
+		c.ChatwootInboxID, c.ChatwootInboxNumericID, redacted, redacted, c.PublicBaseURL, c.Port)
 }
 
 // Load reads the configuration from the environment and aggregates all
@@ -59,6 +60,7 @@ func Load() (Config, error) {
 	cfg.ChatwootBaseURL, errs = appendURL(errs, "CHATWOOT_BASE_URL")
 	cfg.ChatwootAccountID, errs = appendPositiveInt(errs, "CHATWOOT_ACCOUNT_ID")
 	cfg.ChatwootInboxID, errs = appendRequired(errs, "CHATWOOT_INBOX_IDENTIFIER")
+	cfg.ChatwootInboxNumericID, errs = appendPositiveInt(errs, "CHATWOOT_INBOX_ID")
 	cfg.ChatwootAPIToken, errs = appendRequired(errs, "CHATWOOT_API_TOKEN")
 	cfg.ChatwootWebhookSecret, errs = appendRequired(errs, "CHATWOOT_WEBHOOK_SECRET")
 	cfg.PublicBaseURL, errs = appendURL(errs, "PUBLIC_BASE_URL")

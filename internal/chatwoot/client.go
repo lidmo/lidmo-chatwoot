@@ -202,20 +202,25 @@ func (c *Client) CreateSystemNote(ctx context.Context, conversationID int, conte
 }
 
 // CreateApiInbox creates an API-channel inbox via the Application API and
-// returns its public inbox_identifier. No webhook_url is set on the inbox: the
+// returns its public inbox_identifier and numeric id (the id appears in
+// webhook payloads as conversation.inbox_id). No webhook_url is set on the inbox: the
 // single signed delivery stream is the account webhook (see CreateWebhook).
-func (c *Client) CreateApiInbox(ctx context.Context, name string) (inboxIdentifier string, err error) {
+func (c *Client) CreateApiInbox(ctx context.Context, name string) (inboxIdentifier string, inboxID int, err error) {
 	body := map[string]any{"name": name, "channel": map[string]any{"type": "api"}}
 	var out struct {
+		ID              int    `json:"id"`
 		InboxIdentifier string `json:"inbox_identifier"`
 	}
 	if err := c.doJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/inboxes", c.accountID), true, body, &out); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if out.InboxIdentifier == "" {
-		return "", errors.New("chatwoot: inbox response without inbox_identifier")
+		return "", 0, errors.New("chatwoot: inbox response without inbox_identifier")
 	}
-	return out.InboxIdentifier, nil
+	if out.ID <= 0 {
+		return "", 0, errors.New("chatwoot: inbox response without id")
+	}
+	return out.InboxIdentifier, out.ID, nil
 }
 
 // CreateWebhook registers a message_created account webhook via the

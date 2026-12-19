@@ -51,7 +51,7 @@ func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
 
 const receivedBody = `{"id":"e1","type":"message.received","data":{"provider_message_id":"wamid.1","from":"5511999","to":"123","type":"text","text":"oi","contact_name":"Ana","timestamp":"2026-12-20T10:00:00Z"}}`
 const statusBody = `{"id":"e2","type":"message.status","data":{"provider_message_id":"wamid.2","status":"failed","error_code":"131047","client_reference":"42"}}`
-const cwBody = `{"event":"message_created","id":42,"message_type":"outgoing","private":false,"content":"ola","conversation":{"id":7,"contact_inbox":{"source_id":"5511999"}},"attachments":[{"data_url":"https://x/y.png","file_type":"image"}]}`
+const cwBody = `{"event":"message_created","id":42,"message_type":"outgoing","private":false,"content":"ola","conversation":{"id":7,"inbox_id":5,"contact_inbox":{"source_id":"5511999"}},"attachments":[{"data_url":"https://x/y.png","file_type":"image"}]}`
 
 func TestLidmoWebhook_BadSignature_401_NoBridgeCall(t *testing.T) {
 	fb := &fakeBridge{}
@@ -101,9 +101,18 @@ func TestChatwootWebhook_MessageCreated_DispatchesToOutbound(t *testing.T) {
 	}
 	w := fb.cw[0]
 	if w.MessageType != "outgoing" || w.Private || w.Content != "ola" || w.ConversationID != 7 ||
-		w.MessageID != "42" || w.ContactSourceID != "5511999" ||
+		w.MessageID != "42" || w.InboxID != 5 || w.ContactSourceID != "5511999" ||
 		w.Attachment == nil || w.Attachment.URL != "https://x/y.png" || w.Attachment.FileType != "image" {
 		t.Fatalf("mapping: %+v", w)
+	}
+}
+
+func TestChatwootWebhook_InboxID_FallsBackToTopLevelInbox(t *testing.T) {
+	fb := &fakeBridge{}
+	body := `{"event":"message_created","id":1,"message_type":"outgoing","inbox":{"id":9},"conversation":{"id":7,"contact_inbox":{"source_id":"x"}}}`
+	rec := post(New(config.Config{}, fb, vers(true, true)), "/webhooks/chatwoot", body)
+	if rec.Code != 200 || len(fb.cw) != 1 || fb.cw[0].InboxID != 9 {
+		t.Fatalf("code=%d calls=%+v", rec.Code, fb.cw)
 	}
 }
 

@@ -73,7 +73,7 @@ func run(ctx context.Context, cfg config.Config, storePath string, ln net.Listen
 	ld := lidmo.NewClient(cfg.LidmoBaseURL, cfg.LidmoAPIKey, mediaClient)
 
 	br := bridge.NewBridge(cw, ld, st).
-		WithOutbound(ld, cw, newAttachmentFetcher(mediaClient, cfg.ChatwootBaseURL, cfg.ChatwootAPIToken), st, cfg.LidmoAssetFrom)
+		WithOutbound(ld, cw, newAttachmentFetcher(mediaClient, cfg.ChatwootBaseURL, cfg.ChatwootAPIToken), st, cfg.LidmoAssetFrom, cfg.ChatwootInboxNumericID)
 
 	handler := httpserver.New(cfg, br, httpserver.Verifiers{
 		Relay: func(sig string, body []byte) bool {

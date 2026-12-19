@@ -45,12 +45,16 @@ type outboundDeps struct {
 	att   attachmentDownloader
 	store outboundStore
 	asset string
+	// tenantInbox is the numeric Chatwoot inbox id this connector serves. The
+	// account-level webhook delivers events for every inbox; others are ignored.
+	tenantInbox int
 }
 
 // WithOutbound wires the outbound collaborators; asset is the WhatsApp asset
-// used as the sender ("from").
-func (b *Bridge) WithOutbound(l lidmoSender, n chatwootNotifier, a attachmentDownloader, s outboundStore, asset string) *Bridge {
-	b.out = outboundDeps{lidmo: l, notes: n, att: a, store: s, asset: asset}
+// used as the sender ("from") and tenantInbox the numeric id of the only
+// Chatwoot inbox whose outgoing messages are relayed.
+func (b *Bridge) WithOutbound(l lidmoSender, n chatwootNotifier, a attachmentDownloader, s outboundStore, asset string, tenantInbox int) *Bridge {
+	b.out = outboundDeps{lidmo: l, notes: n, att: a, store: s, asset: asset, tenantInbox: tenantInbox}
 	return b
 }
 
@@ -64,6 +68,7 @@ type Attachment struct {
 type ChatwootWebhook struct {
 	MessageType     string
 	Private         bool
+	InboxID         int // numeric inbox id of the message's conversation
 	Content         string
 	ConversationID  int
 	MessageID       string
@@ -92,6 +97,11 @@ func (b *Bridge) HandleChatwootEvent(ctx context.Context, w ChatwootWebhook) err
 		return nil
 	}
 	o := b.out
+	// Tenant isolation: the account webhook covers every inbox in the Chatwoot
+	// account; only this connector's inbox may reach its WhatsApp asset.
+	if w.InboxID != o.tenantInbox {
+		return nil
+	}
 	claimed, err := o.store.ClaimOutbound(w.MessageID)
 	if err != nil {
 		return fmt.Errorf("claim outbound: %w", err)

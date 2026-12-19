@@ -15,7 +15,7 @@ func TestRun_HealthzResponds(t *testing.T) {
 	cfg := config.Config{
 		LidmoBaseURL: "https://lidmo.invalid", LidmoAPIKey: "k", LidmoAssetFrom: "123",
 		LidmoWebhookSecret: "s1", ChatwootBaseURL: "https://cw.invalid", ChatwootAccountID: 1,
-		ChatwootInboxID: "inbox", ChatwootAPIToken: "t", ChatwootWebhookSecret: "s2",
+		ChatwootInboxID: "inbox", ChatwootInboxNumericID: 5, ChatwootAPIToken: "t", ChatwootWebhookSecret: "s2",
 		PublicBaseURL: "https://pub.invalid", Port: 0,
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -92,17 +92,19 @@ func (s *fakeOutStore) OutboundConversation(ref string) (string, bool, error) {
 	return k, ok, nil
 }
 
+const tenantInbox = 5
+
 var t0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
 func newOut(snd *fakeSender, st *fakeOutStore) (*Bridge, *fakeNotifier, *fakeAtt) {
 	n, a := &fakeNotifier{}, &fakeAtt{}
-	b := NewBridge(nil, nil, nil).WithOutbound(snd, n, a, st, "asset-1")
+	b := NewBridge(nil, nil, nil).WithOutbound(snd, n, a, st, "asset-1", tenantInbox)
 	b.now = func() time.Time { return t0 }
 	return b, n, a
 }
 
 func outWebhook() ChatwootWebhook {
-	return ChatwootWebhook{MessageType: "outgoing", Content: "oi", ConversationID: 42, MessageID: "m1", ContactSourceID: "5511999"}
+	return ChatwootWebhook{MessageType: "outgoing", Content: "oi", InboxID: tenantInbox, ConversationID: 42, MessageID: "m1", ContactSourceID: "5511999"}
 }
 
 func TestHandleChatwootEvent_IgnoresIncomingAndPrivate(t *testing.T) {
@@ -120,6 +122,25 @@ func TestHandleChatwootEvent_IgnoresIncomingAndPrivate(t *testing.T) {
 	}
 	if len(snd.sent) != 0 {
 		t.Fatalf("sent %d", len(snd.sent))
+	}
+}
+
+func TestHandleChatwootEvent_IgnoresOtherInbox(t *testing.T) {
+	snd := &fakeSender{}
+	st := newOutStore()
+	b, n, _ := newOut(snd, st)
+	for _, other := range []int{0, tenantInbox + 1} {
+		w := outWebhook()
+		w.InboxID = other
+		if err := b.HandleChatwootEvent(context.Background(), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(snd.sent) != 0 || len(snd.uploads) != 0 || len(n.notes) != 0 {
+		t.Fatalf("other inbox must not send/upload/note")
+	}
+	if len(st.claimed) != 0 {
+		t.Fatalf("other inbox must not claim: %v", st.claimed)
 	}
 }
 

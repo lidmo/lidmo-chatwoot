@@ -125,10 +125,14 @@ type cwPayload struct {
 	Content      string          `json:"content"`
 	Conversation struct {
 		ID           int `json:"id"`
+		InboxID      int `json:"inbox_id"`
 		ContactInbox struct {
 			SourceID string `json:"source_id"`
 		} `json:"contact_inbox"`
 	} `json:"conversation"`
+	Inbox struct {
+		ID int `json:"id"`
+	} `json:"inbox"`
 	Attachments []struct {
 		DataURL  string `json:"data_url"`
 		FileType string `json:"file_type"`
@@ -173,7 +177,12 @@ func (s *server) chatwootWebhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	inboxID := p.Conversation.InboxID
+	if inboxID == 0 {
+		inboxID = p.Inbox.ID
+	}
 	ev := bridge.ChatwootWebhook{
+		InboxID:         inboxID,
 		MessageType:     messageType(p.MessageType),
 		Private:         p.Private,
 		Content:         p.Content,

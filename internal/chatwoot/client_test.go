@@ -294,12 +294,12 @@ func TestIsClientError_400True_429False_500False(t *testing.T) {
 
 func TestCreateApiInbox(t *testing.T) {
 	srv, c := stub(t, 200, `{"id":9,"name":"Lidmo","inbox_identifier":"abc123"}`)
-	id, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "Lidmo WhatsApp")
+	id, numID, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "Lidmo WhatsApp")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "abc123" {
-		t.Errorf("got %q", id)
+	if id != "abc123" || numID != 9 {
+		t.Errorf("got %q, %d", id, numID)
 	}
 	assertCommon(t, c, http.MethodPost, "/api/v1/accounts/3/inboxes")
 	if c.token != "tok-secret" {
@@ -316,8 +316,15 @@ func TestCreateApiInbox(t *testing.T) {
 
 func TestCreateApiInbox_MissingIdentifier(t *testing.T) {
 	srv, _ := stub(t, 200, `{"id":9}`)
-	if _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n"); err == nil {
+	if _, _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n"); err == nil {
 		t.Fatal("want error when inbox_identifier is absent")
+	}
+}
+
+func TestCreateApiInbox_MissingNumericID(t *testing.T) {
+	srv, _ := stub(t, 200, `{"inbox_identifier":"abc123"}`)
+	if _, _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n"); err == nil {
+		t.Fatal("want error when id is absent")
 	}
 }
 
@@ -350,7 +357,7 @@ func TestCreateWebhook_MissingSecret(t *testing.T) {
 func TestApplicationAPICreate_Non2xx(t *testing.T) {
 	srv, _ := stub(t, 401, `{"error":"x"}`)
 	var he *HTTPError
-	_, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n")
+	_, _, err := newTestClient(srv.URL).CreateApiInbox(context.Background(), "n")
 	if !errors.As(err, &he) || he.Status != 401 {
 		t.Fatalf("err = %v", err)
 	}

@@ -63,21 +63,21 @@ func run() error {
 	// whose secret signs with X-Chatwoot-Timestamp + HMAC("ts.body"). The inbox
 	// is created without its own webhook_url.
 	cw := chatwoot.NewClient(in.ChatwootBaseURL, in.AccountID, "", in.AdminToken, hc)
-	inboxID, err := cw.CreateApiInbox(ctx, in.InboxName)
+	inboxIdent, inboxID, err := cw.CreateApiInbox(ctx, in.InboxName)
 	if err != nil {
 		return fmt.Errorf("create chatwoot inbox: %w", err)
 	}
 	cwSecret, err := cw.CreateWebhook(ctx, chatwootURL)
 	if err != nil {
-		return fmt.Errorf("create chatwoot webhook (inbox %s already created): %w", inboxID, err)
+		return fmt.Errorf("create chatwoot webhook (inbox %s/%d already created): %w", inboxIdent, inboxID, err)
 	}
 	ld := lidmo.NewClient(in.LidmoBaseURL, in.LidmoAPIKey, hc)
 	lidmoSecret, err := ld.RegisterWebhookEndpoint(ctx, lidmoURL, []string{in.AssetFrom}, []string{"message.received", "message.status"})
 	if err != nil {
-		return fmt.Errorf("register lidmo webhook endpoint (inbox %s already created): %w", inboxID, err)
+		return fmt.Errorf("register lidmo webhook endpoint (inbox %s/%d already created): %w", inboxIdent, inboxID, err)
 	}
 
-	content := fmt.Sprintf("CHATWOOT_INBOX_IDENTIFIER=%s\nCHATWOOT_WEBHOOK_SECRET=%s\nLIDMO_WEBHOOK_SECRET=%s\n", inboxID, cwSecret, lidmoSecret)
+	content := fmt.Sprintf("CHATWOOT_INBOX_IDENTIFIER=%s\nCHATWOOT_INBOX_ID=%d\nCHATWOOT_WEBHOOK_SECRET=%s\nLIDMO_WEBHOOK_SECRET=%s\n", inboxIdent, inboxID, cwSecret, lidmoSecret)
 	if _, err := sf.WriteString(content); err != nil {
 		return fmt.Errorf("write %s: %w", in.EnvOut, err)
 	}
@@ -86,11 +86,12 @@ func run() error {
 	}
 	ok = true
 
-	fmt.Println("inbox_identifier:", inboxID)
+	fmt.Println("inbox_identifier:", inboxIdent)
+	fmt.Println("inbox_id (numeric):", inboxID)
 	fmt.Println("chatwoot account webhook URL (message_created, the single signed stream):", chatwootURL)
 	fmt.Println("lidmo webhook URL:", lidmoURL)
 	fmt.Printf("secrets written (0600) to %s\n", in.EnvOut)
-	fmt.Println("Copy CHATWOOT_INBOX_IDENTIFIER, CHATWOOT_WEBHOOK_SECRET and LIDMO_WEBHOOK_SECRET from it into the service environment,")
+	fmt.Println("Copy CHATWOOT_INBOX_IDENTIFIER, CHATWOOT_INBOX_ID, CHATWOOT_WEBHOOK_SECRET and LIDMO_WEBHOOK_SECRET from it into the service environment,")
 	fmt.Println("together with CHATWOOT_API_TOKEN and LIDMO_API_KEY (not stored), then delete the file.")
 	return nil
 }

@@ -17,6 +17,7 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("CHATWOOT_BASE_URL", "https://chatwoot.example")
 	t.Setenv("CHATWOOT_ACCOUNT_ID", "7")
 	t.Setenv("CHATWOOT_INBOX_IDENTIFIER", "inbox-identifier")
+	t.Setenv("CHATWOOT_INBOX_ID", "12")
 	t.Setenv("CHATWOOT_API_TOKEN", "chatwoot-admin-token")
 	t.Setenv("CHATWOOT_WEBHOOK_SECRET", "chatwoot-webhook-secret")
 	t.Setenv("PUBLIC_BASE_URL", "https://connector.example")
@@ -145,17 +146,18 @@ func TestLoad_HappyPath(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	want := Config{
-		LidmoBaseURL:          "https://bsp.lidmo.example",
-		LidmoAPIKey:           "lidmo-key",
-		LidmoAssetFrom:        "15550001111",
-		LidmoWebhookSecret:    "lidmo-webhook-secret",
-		ChatwootBaseURL:       "https://chatwoot.example",
-		ChatwootAccountID:     7,
-		ChatwootInboxID:       "inbox-identifier",
-		ChatwootAPIToken:      "chatwoot-admin-token",
-		ChatwootWebhookSecret: "chatwoot-webhook-secret",
-		PublicBaseURL:         "https://connector.example",
-		Port:                  9090,
+		LidmoBaseURL:           "https://bsp.lidmo.example",
+		LidmoAPIKey:            "lidmo-key",
+		LidmoAssetFrom:         "15550001111",
+		LidmoWebhookSecret:     "lidmo-webhook-secret",
+		ChatwootBaseURL:        "https://chatwoot.example",
+		ChatwootAccountID:      7,
+		ChatwootInboxID:        "inbox-identifier",
+		ChatwootInboxNumericID: 12,
+		ChatwootAPIToken:       "chatwoot-admin-token",
+		ChatwootWebhookSecret:  "chatwoot-webhook-secret",
+		PublicBaseURL:          "https://connector.example",
+		Port:                   9090,
 	}
 	if cfg != want {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -244,5 +246,15 @@ func TestLoad_TrimsAllTrailingSlashes(t *testing.T) {
 	}
 	if cfg.PublicBaseURL != "https://connector.example" {
 		t.Errorf("PublicBaseURL = %q, want all trailing slashes trimmed", cfg.PublicBaseURL)
+	}
+}
+
+func TestLoad_RejectsMissingOrInvalidNumericInboxID(t *testing.T) {
+	for _, v := range []string{"", "0", "-3", "abc"} {
+		setValidEnv(t)
+		t.Setenv("CHATWOOT_INBOX_ID", v)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CHATWOOT_INBOX_ID") {
+			t.Fatalf("CHATWOOT_INBOX_ID=%q: want error naming it, got %v", v, err)
+		}
 	}
 }
