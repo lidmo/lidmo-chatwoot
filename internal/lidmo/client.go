@@ -148,8 +148,12 @@ func (c *Client) UploadMedia(ctx context.Context, asset, filename, contentType s
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(part, data); err != nil {
+	n, err := io.Copy(part, io.LimitReader(data, maxMediaBytes+1))
+	if err != nil {
 		return "", err
+	}
+	if n > maxMediaBytes {
+		return "", errors.New("lidmo: media too large")
 	}
 	if err := mw.Close(); err != nil {
 		return "", err
@@ -181,6 +185,8 @@ func escapeQuotes(s string) string {
 func (c *Client) DownloadMedia(ctx context.Context, mediaURLOrPath string) ([]byte, string, error) {
 	u := mediaURLOrPath
 	switch {
+	case strings.HasPrefix(u, "//"):
+		return nil, "", errors.New("lidmo: media url is not on the lidmo-bsp host")
 	case strings.HasPrefix(u, "/"):
 		u = c.base + u
 	case strings.HasPrefix(u, c.base+"/"):

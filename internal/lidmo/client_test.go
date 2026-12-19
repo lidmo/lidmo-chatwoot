@@ -77,9 +77,6 @@ func TestSendMessage_SuspendedTenant_ReturnsIsSuspendedTrue(t *testing.T) {
 	if err == nil || !IsSuspended(err) {
 		t.Fatalf("err = %v, want suspended", err)
 	}
-	if IsSuspended(nil) || IsSuspended(&HTTPError{Status: 500}) {
-		t.Error("non-402 must not be suspended")
-	}
 }
 
 func TestUploadMedia_SendsMultipartReturnsID(t *testing.T) {
@@ -167,4 +164,84 @@ func TestVerifyRelaySignature_AcceptsValid_RejectsTamperedAndEmpty(t *testing.T)
 			t.Errorf("accepted %q", h)
 		}
 	}
+}
+
+func TestIsSuspended_Table(t *testing.T) {
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{&HTTPError{Status: 402}, true},
+		{&HTTPError{Status: 429}, false},
+		{&HTTPError{Status: 404}, false},
+		{&HTTPError{Status: 500}, false},
+		{nil, false},
+	}
+	for _, tc := range cases {
+		if got := IsSuspended(tc.err); got != tc.want {
+			t.Errorf("IsSuspended(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}
+
+func TestDownloadMedia_RejectsOffHost_NeverLeaksKey(t *testing.T) {
+	hit := 0
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit++
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("Authorization leaked to off-host server")
+		}
+	}))
+	defer other.Close()
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("base server must not be hit for %s", r.URL.String())
+	})
+	lookalike := strings.Replace(c.base, "http://", "http://", 1) + ".evil.example/v1/media/x"
+	for _, in := range []string{
+		"https://evil.example/v1/media/x",
+		"//evil.com/x",
+		lookalike,
+		other.URL + "/v1/media/x",
+		"v1/media/x",
+	} {
+		if _, _, err := c.DownloadMedia(context.Background(), in); err == nil {
+			t.Errorf("DownloadMedia(%q) succeeded, want error", in)
+		}
+	}
+	if hit != 0 {
+		t.Errorf("off-host server hit %d times", hit)
+	}
+}
+
+func TestDownloadMedia_AcceptsSameHostAbsoluteURL(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testKey {
+			t.Error("missing auth")
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("PNG"))
+	})
+	data, ct, err := c.DownloadMedia(context.Background(), c.base+"/v1/media/x")
+	if err != nil || string(data) != "PNG" || ct != "image/png" {
+		t.Fatalf("data=%q ct=%q err=%v", data, ct, err)
+	}
+}
+
+func TestUploadMedia_RejectsOversize(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("must not reach server")
+	})
+	_, err := c.UploadMedia(context.Background(), "1", "big.bin", "application/octet-stream", io.LimitReader(zeroReader{}, maxMediaBytes+10))
+	if err == nil {
+		t.Fatal("want error for oversize upload")
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0
+	}
+	return len(p), nil
 }
