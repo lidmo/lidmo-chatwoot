@@ -1,0 +1,13 @@
+# Bring-your-own-ingress override: publishes the connector on loopback so an
+# external reverse proxy (nginx, Traefik, Cloudflare Tunnel, ...) can terminate
+# TLS and forward to it. The bundled Caddy stays down (tls profile not active).
+#
+#     docker compose -f docker-compose.yml -f docker-compose.byo.yml up -d
+#
+# Point your proxy at http://127.0.0.1:8080 and make sure PUBLIC_BASE_URL in
+# .env is the external https URL your proxy serves.
+
+services:
+  connector:
+    ports:
+      - "127.0.0.1:8080:8080"

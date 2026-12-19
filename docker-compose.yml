@@ -1,0 +1,40 @@
+# lidmo-chatwoot — single-tenant self-host.
+#
+# Turnkey HTTPS (bundled Caddy, auto Let's Encrypt from PUBLIC_DOMAIN):
+#     docker compose --profile tls up -d
+#
+# Bring-your-own reverse proxy (no Caddy; publish the port on loopback):
+#     docker compose -f docker-compose.yml -f docker-compose.byo.yml up -d
+#
+# See docs/self-hosting.md for the full walkthrough, including provisioning.
+
+services:
+  connector:
+    image: ghcr.io/lidmo/lidmo-chatwoot:latest
+    restart: unless-stopped
+    env_file: .env
+    expose:
+      - "8080"
+    volumes:
+      - lidmo_data:/data
+
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - connector
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  lidmo_data:
+  caddy_data:
+  caddy_config:

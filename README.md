@@ -9,6 +9,9 @@ statuses are mirrored back.
 
 Binaries: `cmd/lidmo-chatwoot` (the service) and `cmd/provision` (one-shot onboarding).
 
+**Deploying it?** See [docs/self-hosting.md](docs/self-hosting.md) for the
+single-tenant Docker Compose walkthrough (bundled-TLS or bring-your-own proxy).
+
 ## Configuration (environment)
 
 | Variable | Required | Secret | Default | Notes |
