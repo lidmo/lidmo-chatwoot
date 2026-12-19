@@ -58,6 +58,8 @@ environment; everything else is a flag (see below). A copy-ready list is in `.en
    docker run --env-file .env -p 8080:8080 -v lidmo-chatwoot-data:/data lidmo-chatwoot
    ```
 
+   Docker env files take no inline comments and values must be bare (`.env.example` follows this). The `-p` mapping and `EXPOSE` reflect the default `PORT` (8080); if you change `PORT`, change the mapping to match.
+
 Endpoints: `POST /webhooks/lidmo`, `POST /webhooks/chatwoot`, `GET /healthz`.
 
 ## v1 limits
