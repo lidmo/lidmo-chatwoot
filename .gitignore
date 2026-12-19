@@ -1,0 +1,4 @@
+/lidmo-chatwoot
+/.superpowers/
+*.db
+.env
