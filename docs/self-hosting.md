@@ -17,6 +17,14 @@ Run a separate deployment per inbox.
 Webhooks from both the Lidmo relay and the Chatwoot account are delivered to
 this service, so it must be reachable at a public **https** URL.
 
+**Host clock must be NTP-synced.** The Lidmo relay signs each webhook with a
+timestamp (`X-Lidmo-Signature: t=<ts>,v1=<hex>`), and this connector rejects
+signatures outside a **300-second (5 minute) freshness window**. If the host
+clock drifts more than 300 s from real time, valid relay webhooks are rejected
+with `401` and deliveries fail. Keep the host clock synchronized with NTP (for
+example `systemd-timesyncd`, `chrony`, `ntpd`, or your platform's clock sync)
+and verify it with `timedatectl status` (`System clock synchronized: yes`).
+
 ## 1. Configure
 
 ```bash
