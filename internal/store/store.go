@@ -1,4 +1,4 @@
-// Package store is the embedded local state (bbolt) for dedup and 24h window tracking.
+// Package store is the embedded local state (bbolt) for dedup (including relay replay) and 24h window tracking.
 package store
 
 import (
@@ -14,11 +14,15 @@ var (
 	bucketLastInbound  = []byte("lastInbound")
 	bucketNotePosted   = []byte("notePosted")
 	bucketOutboundConv = []byte("outboundConv")
+
+	bucketRelayEventDedup = []byte("relay_event_dedup")
 )
 
 // Store wraps a bbolt database.
 type Store struct {
-	db *bolt.DB
+	db        *bolt.DB
+	now       func() time.Time
+	lastSweep time.Time
 }
 
 // Open opens (creating if needed) the database at path and creates all buckets.
@@ -28,7 +32,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open bbolt: %w", err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketInbound, bucketOutbound, bucketLastInbound, bucketNotePosted, bucketOutboundConv} {
+		for _, b := range [][]byte{bucketInbound, bucketOutbound, bucketLastInbound, bucketNotePosted, bucketOutboundConv, bucketRelayEventDedup} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -39,7 +43,7 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create buckets: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, now: time.Now}, nil
 }
 
 // Close closes the database.
@@ -154,4 +158,65 @@ func (s *Store) OutboundConversation(clientReference string) (string, bool, erro
 		return nil
 	})
 	return key, found, err
+}
+
+// relaySweepInterval throttles the purge of expired relay event records.
+const relaySweepInterval = time.Hour
+
+// RelayEventSeen is a pure read: whether the relay event id was recorded and
+// has not expired.
+func (s *Store) RelayEventSeen(id string) (bool, error) {
+	var seen bool
+	err := s.db.View(func(tx *bolt.Tx) error {
+		v := tx.Bucket(bucketRelayEventDedup).Get([]byte(id))
+		if v == nil {
+			return nil
+		}
+		expiresAt, err := time.Parse(time.RFC3339, string(v))
+		if err != nil {
+			return fmt.Errorf("parse relay event expiry: %w", err)
+		}
+		seen = s.now().Before(expiresAt)
+		return nil
+	})
+	return seen, err
+}
+
+// RecordRelayEvent records the event id until now+ttl; call only after the
+// event was processed successfully. It also purges expired records, at most
+// once per relaySweepInterval, so the bucket does not grow without bound.
+func (s *Store) RecordRelayEvent(id string, ttl time.Duration) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketRelayEventDedup)
+		now := s.now()
+		// lastSweep is only touched inside Update, which bbolt serializes.
+		if now.Sub(s.lastSweep) >= relaySweepInterval {
+			if err := sweepExpired(b, now); err != nil {
+				return err
+			}
+			s.lastSweep = now
+		}
+		return b.Put([]byte(id), []byte(now.Add(ttl).UTC().Format(time.RFC3339)))
+	})
+}
+
+// sweepExpired deletes expired (or unreadable) entries. Keys are collected
+// first because deleting while iterating a bbolt cursor can skip entries.
+func sweepExpired(b *bolt.Bucket, now time.Time) error {
+	var expired [][]byte
+	err := b.ForEach(func(k, v []byte) error {
+		if expiresAt, err := time.Parse(time.RFC3339, string(v)); err != nil || !now.Before(expiresAt) {
+			expired = append(expired, append([]byte(nil), k...))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, k := range expired {
+		if err := b.Delete(k); err != nil {
+			return err
+		}
+	}
+	return nil
 }

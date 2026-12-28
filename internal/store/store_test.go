@@ -104,3 +104,69 @@ func TestOutboundConversation_RoundTrip(t *testing.T) {
 		t.Fatalf("got=%q ok=%v err=%v", got, ok, err)
 	}
 }
+
+func TestRelayEvent_RecordedIsSeenUntilTTLExpires(t *testing.T) {
+	s := openTemp(t)
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+
+	if seen, err := s.RelayEventSeen("e1"); err != nil || seen {
+		t.Fatalf("unrecorded: seen=%v err=%v", seen, err)
+	}
+	if err := s.RecordRelayEvent("e1", time.Hour); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	now = now.Add(time.Hour - time.Second)
+	if seen, err := s.RelayEventSeen("e1"); err != nil || !seen {
+		t.Fatalf("within ttl: seen=%v err=%v", seen, err)
+	}
+	if seen, err := s.RelayEventSeen("e2"); err != nil || seen {
+		t.Fatalf("other id: seen=%v err=%v", seen, err)
+	}
+	now = now.Add(time.Second)
+	if seen, err := s.RelayEventSeen("e1"); err != nil || seen {
+		t.Fatalf("expired: seen=%v err=%v", seen, err)
+	}
+}
+
+func TestRelayEvent_SurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRelayEvent("e1", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if seen, err := s.RelayEventSeen("e1"); err != nil || !seen {
+		t.Fatalf("after reopen: seen=%v err=%v", seen, err)
+	}
+}
+
+func TestRecordRelayEvent_SweepsExpiredEntries(t *testing.T) {
+	s := openTemp(t)
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	for id, ttl := range map[string]time.Duration{"old1": time.Minute, "old2": time.Minute, "live": 48 * time.Hour} {
+		if err := s.RecordRelayEvent(id, ttl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(2 * time.Hour)
+	if err := s.RecordRelayEvent("new", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"old1": false, "old2": false, "live": true, "new": true} {
+		if got, err := s.has(bucketRelayEventDedup, id); err != nil || got != want {
+			t.Fatalf("%s: stored=%v want=%v err=%v", id, got, want, err)
+		}
+	}
+}

@@ -4,6 +4,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -16,6 +17,10 @@ import (
 )
 
 const maxBody = 1 << 20 // 1 MiB
+
+// relayDedupTTL is how long a processed relay event id is remembered. It must
+// outlast the BSP's retry window, not just the signature freshness window.
+const relayDedupTTL = 24 * time.Hour
 
 // Handlers is the bridge surface the HTTP layer dispatches to
 // (*bridge.Bridge satisfies it).
@@ -35,9 +40,17 @@ type Verifiers struct {
 	Chatwoot func(timestamp, sigHeader string, body []byte) bool
 }
 
+// ReplayStore is the durable record of already processed relay event ids
+// (*store.Store satisfies it).
+type ReplayStore interface {
+	RelayEventSeen(id string) (bool, error)
+	RecordRelayEvent(id string, ttl time.Duration) error
+}
+
 type server struct {
-	h Handlers
-	v Verifiers
+	h  Handlers
+	rs ReplayStore
+	v  Verifiers
 }
 
 // New builds the HTTP handler. cfg is currently unused by the routes but kept
@@ -47,8 +60,12 @@ type server struct {
 // missing signature -> 401 (nothing is parsed or dispatched); malformed body
 // -> 400; handler error -> 500 so the sender retries (handlers are idempotent).
 // Message content, secrets and signatures are never logged.
-func New(_ config.Config, h Handlers, v Verifiers) http.Handler {
-	s := &server{h: h, v: v}
+//
+// Relay message.received and message.status events are deduplicated by the
+// signed body id (required): an already processed id is acked with 200 without
+// dispatching, and an id is recorded only after its handler succeeded.
+func New(_ config.Config, h Handlers, rs ReplayStore, v Verifiers) http.Handler {
+	s := &server{h: h, rs: rs, v: v}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhooks/lidmo", s.lidmoWebhook)
 	mux.HandleFunc("POST /webhooks/chatwoot", s.chatwootWebhook)
@@ -107,17 +124,45 @@ func (s *server) lidmoWebhook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		finish(w, "lidmo webhook", s.h.HandleReceived(r.Context(), d))
+		s.dispatchOnce(w, env.ID, func() error { return s.h.HandleReceived(r.Context(), d) })
 	case "message.status":
 		var d bridge.StatusData
 		if err := json.Unmarshal(env.Data, &d); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		finish(w, "lidmo webhook", s.h.HandleStatus(r.Context(), d))
+		s.dispatchOnce(w, env.ID, func() error { return s.h.HandleStatus(r.Context(), d) })
 	default:
 		w.WriteHeader(http.StatusOK)
 	}
+}
+
+// dispatchOnce runs dispatch unless the relay event id was already processed.
+// The check and the record are not atomic: concurrent deliveries of one id can
+// both dispatch, so handlers must stay idempotent.
+func (s *server) dispatchOnce(w http.ResponseWriter, id string, dispatch func() error) {
+	const route = "lidmo webhook"
+	if id == "" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	seen, err := s.rs.RelayEventSeen(id)
+	if err != nil {
+		finish(w, route, fmt.Errorf("check relay event: %w", err))
+		return
+	}
+	if seen {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	// Record only on success, so the BSP retry can reprocess a failure.
+	err = dispatch()
+	if err == nil {
+		if err = s.rs.RecordRelayEvent(id, relayDedupTTL); err != nil {
+			err = fmt.Errorf("record relay event: %w", err)
+		}
+	}
+	finish(w, route, err)
 }
 
 // cwPayload is the subset of Chatwoot's message_created webhook used here.
