@@ -75,9 +75,9 @@ func run(ctx context.Context, cfg config.Config, storePath string, ln net.Listen
 	br := bridge.NewBridge(cw, ld, st).
 		WithOutbound(ld, cw, newAttachmentFetcher(mediaClient, cfg.ChatwootBaseURL, cfg.ChatwootAPIToken), st, cfg.LidmoAssetFrom, cfg.ChatwootInboxNumericID)
 
-	handler := httpserver.New(cfg, br, httpserver.Verifiers{
-		Relay: func(sig string, body []byte) bool {
-			return lidmo.VerifyRelaySignature(cfg.LidmoWebhookSecret, sig, body)
+	handler := httpserver.New(cfg, br, st, httpserver.Verifiers{
+		Relay: func(sig string, body []byte, now time.Time) bool {
+			return lidmo.VerifyRelaySignature(cfg.LidmoWebhookSecret, sig, body, now)
 		},
 		Chatwoot: func(ts, sig string, body []byte) bool {
 			if !timestampFresh(ts, time.Now()) {

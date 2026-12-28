@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testKey = "lidmo_sk_test"
@@ -146,24 +147,89 @@ func TestRegisterWebhookEndpoint_PostsURLAssetsEvents_ReturnsSecret(t *testing.T
 	}
 }
 
-func TestVerifyRelaySignature_AcceptsValid_RejectsTamperedAndEmpty(t *testing.T) {
-	body := []byte(`{"a":1}`)
-	m := hmac.New(sha256.New, []byte("sec"))
-	m.Write(body)
-	good := "sha256=" + hex.EncodeToString(m.Sum(nil))
-	if !VerifyRelaySignature("sec", good, body) {
-		t.Error("valid rejected")
+// Canonical cross-implementation vector shared by every Lidmo relay consumer.
+const (
+	vecSecret = "whsec_test_relay"
+	vecT      = 1735000000
+	vecBody   = `{"id":"evt_test_001","type":"message.status"}`
+	vecV1     = "1a4ce459486606d12395c6a442cc8023860c93925fc978ba3198edbd93db3476"
+)
+
+func TestVerifyRelaySignature_CanonicalVector(t *testing.T) {
+	m := hmac.New(sha256.New, []byte(vecSecret))
+	m.Write([]byte("1735000000." + vecBody))
+	if got := hex.EncodeToString(m.Sum(nil)); got != vecV1 {
+		t.Fatalf("digest = %s, want %s", got, vecV1)
 	}
-	if VerifyRelaySignature("sec", good, []byte(`{"a":2}`)) {
+	if !VerifyRelaySignature(vecSecret, "t=1735000000,v1="+vecV1, []byte(vecBody), time.Unix(vecT, 0)) {
+		t.Fatal("canonical vector rejected")
+	}
+}
+
+func TestVerifyRelaySignature_Table(t *testing.T) {
+	const ts, v1 = "t=1735000000", "v1=" + vecV1
+	const good = ts + "," + v1
+	sign := func(rawT string) string {
+		m := hmac.New(sha256.New, []byte(vecSecret))
+		m.Write([]byte(rawT + "." + vecBody))
+		return "t=" + rawT + ",v1=" + hex.EncodeToString(m.Sum(nil))
+	}
+	cases := []struct {
+		name   string
+		header string
+		skew   int64 // now - t, in seconds
+		want   bool
+	}{
+		{"fresh", good, 0, true},
+		{"edge past", good, 300, true},
+		{"edge future", good, -300, true},
+		{"stale", good, 301, false},
+		{"too far in the future", good, -301, false},
+		{"reordered", v1 + "," + ts, 0, true},
+		{"ascii spaces trimmed", " t = 1735000000 , v1 = " + vecV1 + " ", 0, true},
+		{"unknown key ignored", good + ",v2=zz", 0, true},
+		{"duplicate unknown key ignored", good + ",x=1,x=2", 0, true},
+		{"missing header", "", 0, false},
+		{"missing v1", ts, 0, false},
+		{"missing t", v1, 0, false},
+		{"duplicate t", ts + "," + good, 0, false},
+		{"duplicate v1", good + "," + v1, 0, false},
+		{"duplicate bare t", good + ",t", 0, false},
+		{"leading zero t against canonical digest", "t=01735000000," + v1, 0, false},
+		{"leading zero t signed as sent", sign("01735000000"), 0, true},
+		{"sha256 prefix on v1", ts + ",v1=sha256=" + vecV1, 0, false},
+		{"uppercase hex", ts + ",v1=" + strings.ToUpper(vecV1), 0, false},
+		{"legacy format", "sha256=" + vecV1, 0, false},
+		{"empty t", sign(""), 0, false},
+		{"signed t", sign("+1735000000"), 0, false},
+		{"trailing newline in t", sign("1735000000\n"), 0, false},
+		{"tab is not trimmed", sign("\t1735000000"), 0, false},
+		{"13 digit t", sign("0001735000000"), 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := VerifyRelaySignature(vecSecret, tc.header, []byte(vecBody), time.Unix(vecT+tc.skew, 0))
+			if got != tc.want {
+				t.Errorf("header %q skew %d = %v, want %v", tc.header, tc.skew, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestVerifyRelaySignature_RejectsTamperedBodyAndBadSecret(t *testing.T) {
+	header := "t=1735000000,v1=" + vecV1
+	now := time.Unix(vecT, 0)
+	if VerifyRelaySignature(vecSecret, header, []byte(vecBody+" "), now) {
 		t.Error("tampered body accepted")
 	}
-	if VerifyRelaySignature("other", good, body) {
+	if VerifyRelaySignature("other", header, []byte(vecBody), now) {
 		t.Error("wrong secret accepted")
 	}
-	for _, h := range []string{"", "sha256=", "sha256=zz", strings.TrimPrefix(good, "sha256=")} {
-		if VerifyRelaySignature("sec", h, body) {
-			t.Errorf("accepted %q", h)
-		}
+	m := hmac.New(sha256.New, nil)
+	m.Write([]byte("1735000000." + vecBody))
+	unkeyed := "t=1735000000,v1=" + hex.EncodeToString(m.Sum(nil))
+	if VerifyRelaySignature("", unkeyed, []byte(vecBody), now) {
+		t.Error("empty secret accepted")
 	}
 }
 
