@@ -2,14 +2,20 @@ package httpserver
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lidmo/lidmo-chatwoot/internal/bridge"
 	"github.com/lidmo/lidmo-chatwoot/internal/config"
+	"github.com/lidmo/lidmo-chatwoot/internal/lidmo"
 )
 
 type fakeBridge struct {
@@ -34,14 +40,14 @@ func (f *fakeBridge) HandleChatwootEvent(_ context.Context, w bridge.ChatwootWeb
 
 func vers(relay, cw bool) Verifiers {
 	return Verifiers{
-		Relay:    func(string, []byte) bool { return relay },
+		Relay:    func(string, []byte, time.Time) bool { return relay },
 		Chatwoot: func(string, string, []byte) bool { return cw },
 	}
 }
 
 func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Header.Set("X-Lidmo-Signature-256", "sha256=ab")
+	req.Header.Set("X-Lidmo-Signature", "t=1700000000,v1=ab")
 	req.Header.Set("X-Chatwoot-Signature", "sha256=ab")
 	req.Header.Set("X-Chatwoot-Timestamp", "1700000000")
 	rec := httptest.NewRecorder()
@@ -158,5 +164,56 @@ func TestLidmoWebhook_MessageReceived_EmptyProviderID_400(t *testing.T) {
 		if rec.Code != 400 || len(fb.received) != 0 {
 			t.Fatalf("code=%d calls=%d", rec.Code, len(fb.received))
 		}
+	}
+}
+
+// Real verifier behind the handler: only the timestamp-bound header is
+// accepted, with no fallback to the legacy body-only one (anti-downgrade).
+func TestLidmoWebhook_SignatureScheme(t *testing.T) {
+	const secret = "whsec_test_relay"
+	mac := func(msg string) string {
+		m := hmac.New(sha256.New, []byte(secret))
+		m.Write([]byte(msg))
+		return hex.EncodeToString(m.Sum(nil))
+	}
+	signed := func(at time.Time) string {
+		ts := strconv.FormatInt(at.Unix(), 10)
+		return "t=" + ts + ",v1=" + mac(ts+"."+receivedBody)
+	}
+	legacy := "sha256=" + mac(receivedBody)
+
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		code    int
+	}{
+		{"timestamp-bound", map[string]string{"X-Lidmo-Signature": signed(time.Now())}, 200},
+		{"stale", map[string]string{"X-Lidmo-Signature": signed(time.Now().Add(-10 * time.Minute))}, 401},
+		{"legacy header only", map[string]string{"X-Lidmo-Signature-256": legacy}, 401},
+		{"legacy value in new header", map[string]string{"X-Lidmo-Signature": legacy}, 401},
+		{"new value in legacy header", map[string]string{"X-Lidmo-Signature-256": signed(time.Now())}, 401},
+		{"unsigned", nil, 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fb := &fakeBridge{}
+			h := New(config.Config{}, fb, Verifiers{
+				Relay: func(sig string, body []byte, now time.Time) bool {
+					return lidmo.VerifyRelaySignature(secret, sig, body, now)
+				},
+			})
+			req := httptest.NewRequest(http.MethodPost, "/webhooks/lidmo", strings.NewReader(receivedBody))
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			wantCalls := 0
+			if tc.code == 200 {
+				wantCalls = 1
+			}
+			if rec.Code != tc.code || len(fb.received) != wantCalls {
+				t.Fatalf("code=%d calls=%d want code=%d calls=%d", rec.Code, len(fb.received), tc.code, wantCalls)
+			}
+		})
 	}
 }

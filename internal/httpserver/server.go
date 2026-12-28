@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/lidmo/lidmo-chatwoot/internal/bridge"
 	"github.com/lidmo/lidmo-chatwoot/internal/config"
@@ -26,8 +27,9 @@ type Handlers interface {
 
 // Verifiers are the injected signature checks.
 type Verifiers struct {
-	// Relay checks the X-Lidmo-Signature-256 header value against the raw body.
-	Relay func(sigHeader string, body []byte) bool
+	// Relay checks the X-Lidmo-Signature header value against the raw body,
+	// judging freshness against now.
+	Relay func(sigHeader string, body []byte, now time.Time) bool
 	// Chatwoot checks X-Chatwoot-Timestamp and X-Chatwoot-Signature against
 	// the raw body (HMAC-SHA256 of "<timestamp>.<body>").
 	Chatwoot func(timestamp, sigHeader string, body []byte) bool
@@ -79,8 +81,8 @@ func (s *server) lidmoWebhook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sig := r.Header.Get(lidmo.SignatureHeader)
-	if sig == "" || s.v.Relay == nil || !s.v.Relay(sig, body) {
+	sig := r.Header.Get(lidmo.RelaySignatureHeader)
+	if sig == "" || s.v.Relay == nil || !s.v.Relay(sig, body, time.Now()) {
 		log.Printf("lidmo webhook: signature rejected")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
